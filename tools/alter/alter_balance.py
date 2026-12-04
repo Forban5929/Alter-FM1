@@ -3,7 +3,7 @@
 # 3. python3 tools/alter/alter_balance.py lufs.txt (edits alter_sounds.c; run again until no change)
 # v1.34: the MASTER has -9 dB of headroom (fx.c ALT_MTRIM): the renders are 9 dB lower, the targets too (OFFSET below)
 import re,sys
-OFFSET=-9   # dB: fx.c ALT_MTRIM (v1.34)
+OFFSET=-6   # dB: fx.c ALT_MTRIM (v1.34 -9, v1.2.27 -6)
 lufs={}
 for l in open(sys.argv[1]):
     n,v=l.split(); i=int(n.split('_')[1])-1; lufs[i]=(n,float(v))

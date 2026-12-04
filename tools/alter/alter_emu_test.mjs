@@ -838,6 +838,8 @@ if (wavPath) {                                                  // 4 bars from a
 {
   const W = (op, a, b) => ex.web_alter(op, a, b), RECB = 11;
   const bits = (m) => { let n = 0; for (; m; m >>>= 1) n += m & 1; return n; };
+  W(24, 0, 2); render(FS / 5);                                    // (v1.2.27: NEW first: the SONG tests' chain would load ON
+                                                                  // with USER 03 below and replace the circles)
   W(1, 0, 0); W(4, BPM, 0); render(FS);
   if (peak(render(FS, true)) < 0.002) play();                     // (the transport on)
   for (let c = 0; c < 3; c++) W(2, c, 1);                         // the three muted: only TRIGGER sounds

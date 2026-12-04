@@ -147,7 +147,8 @@ static volatile uint8_t alt_mgain = 100;
 /* v1.34 (Romain 25/11, "the MASTER saturates too fast"): -9 dB before the limiter, always (Q12 1453 = 0.3548). Measured
  * (tools/alter/alter_headroom.mjs, volume full): 9 factory sounds alone at their LEVEL went 2..11 dB over LIM_T, three
  * circles 8..17 dB over; now one sound alone stays under it (but PIPES WARM STAB TOMS by ~2 dB) */
-#define ALT_MTRIM 1453
+/* v1.2.27 (Romain 04/12, test 2: "too drastic: it may go into the limiter, never into the red"): -6 dB (Q12 2052) */
+#define ALT_MTRIM 2052
 static int32_t alt_mg_now = ALT_MTRIM;
 static inline int32_t alt_mg_block(int32_t mg)
 {
@@ -242,8 +243,8 @@ static inline void master_out(int32_t *l, int32_t *r)
     a = al > ar ? al : ar;
     if (a > alt_mpk)
         alt_mpk = a;
-    if (a > lim_env)
-        lim_env += (a - lim_env) >> 2;
+    if (a > lim_env)                  /* v1.2.27: at once (was 1/4 of the way per sample: a hit's first samples went */
+        lim_env = a;                  /* up to 2.3 x LIM_T into the soft clip = the digital saturation Romain heard) */
     else if (lim_env > LIM_T)
         lim_env -= ((lim_env - LIM_T) >> 12) + 1;
     if (lim_env > LIM_T) {
@@ -1321,16 +1322,17 @@ static __attribute__((noinline)) void mix_part0(track_t *t, uint32_t n SM_DECL) 
 #endif
 static uint32_t c1_blocks;                              /* blocks the second core took parts of (console) */
 
-/* ALTER v1.39 (Romain 25/11, "stems"): the USB input's channels 3..10 (bsp usb.c FELUCCA_UAC_CH 10, uac_ch_frame): each
- * circle's stereo as it goes into the mix (its DIST, INSERT, CONSOLE, LEVEL, PAN, its RUMBLE), the effects' return on 9-10;
+/* ALTER v1.39 (Romain 25/11, "stems"): the USB input's channels 3..8 (alter_bsp/usb.c FELUCCA_UAC_CH 8, uac_ch_frame): each
+ * circle's stereo as it goes into the mix (its DIST, INSERT, CONSOLE, LEVEL, PAN, its RUMBLE) (v1.2.27: the effects' return
+ * on 9-10 taken out with them: 10 channels did not fit USB's packets);
  * at the master's gain (alt_mg_now: MASTER, ALTER's headroom), before the MASTER FILTER, the MASTER block and the limiter.
  * A part's stereo = its sums after it minus before (the same with SPREAD, on either core); nobody recording: nothing done */
-#if (FELUCCA_UAC && FELUCCA_UAC_CH == 10) || defined(ALT_STEMS_WEB)
+#if (FELUCCA_UAC && FELUCCA_UAC_CH == 8) || defined(ALT_STEMS_WEB)   /* (v1.2.27: 8 channels, no effects' pair) */
 #define ALT_STEMS 1
 #ifdef ALT_STEMS_WEB
 static int16_t *alt_stem_frame(uint32_t off, uint32_t *run);   /* (web/emu/felucca_web.c: a ring to test them) */
 static void alt_stem_block(uint32_t n);
-#define ALT_STEM_STRIDE 8u
+#define ALT_STEM_STRIDE 8u   /* (the web ring keeps 8 a frame: 6 written) */
 #else
 static int16_t *uac_ch_frame(uint32_t off, uint32_t *run);   /* (bsp chip/usb.c, included after this file) */
 #define alt_stem_frame uac_ch_frame
@@ -1556,23 +1558,6 @@ static __attribute__((noinline)) void mix_block(int32_t *out, uint32_t n)
     }
     fx_pn = n;
     APF_ADD(APF_X, apf_bus);
-#ifdef ALT_STEMS
-    if (stem_a) {                                       /* (v1.39: the effects' return on 9-10: the buses' wet, and
-                                                         * HALL's stereo side, which goes into the mix itself) */
-        int32_t l0[CTL], r0[CTL];
-        for (i = 0; i < n; i++) {
-            l0[i] = mix_l[i];
-            r0[i] = mix_r[i];
-        }
-        if (hl.side)
-            rev_side_mix(mix_l, mix_r, n);
-        for (i = 0; i < n; i++) {
-            int16_t *p = stem_at(i);
-            p[6] = stem_q(wet[i] + mix_l[i] - l0[i]);
-            p[7] = stem_q(wet[i] + mix_r[i] - r0[i]);
-        }
-    } else
-#endif
     if (hl.side)
         rev_side_mix(mix_l, mix_r, n);                  /* HALL: stereo */
     pt0 = ALT_PT();

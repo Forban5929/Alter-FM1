@@ -754,6 +754,20 @@ static void alter_step(void)
         alt_seq.pbar[c] = (uint8_t)(alt_gstep >> 4);
     as_step(&alt_seq, ev);
     alt_gstep++;
+    if (sg_mute | sg_tr)                         /* (v1.2.27: the SONG link playing: its circles silent, its TRANSPOSE) */
+        for (c = 0; c < AS_NCIRC; c++) {
+            if ((sg_mute >> c) & 1u)
+                ev[c].on = 0;
+            else if (ev[c].on) {
+                int32_t n = (int32_t)ev[c].note + sg_tr;
+                ev[c].note = (uint8_t)(n < 1 ? 1 : n > 127 ? 127 : n);
+                for (j = 0; j < 2u; j++)
+                    if (ev[c].chord[j]) {
+                        n = (int32_t)ev[c].chord[j] + sg_tr;
+                        ev[c].chord[j] = (uint8_t)(n < 1 ? 1 : n > 127 ? 127 : n);
+                    }
+            }
+        }
     for (c = 0; c < AS_NCIRC; c++)               /* (TRIGGER + REC on the next step: it sounded already) */
         if (alt_trig_skip[c]) {
             if (kk[c] == alt_trig_skip[c] - 1u)

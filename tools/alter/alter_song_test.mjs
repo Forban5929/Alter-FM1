@@ -72,7 +72,9 @@ check(`USER 1 again: A B and the chain of 3 back (${sg().used}, ${sg().n})`, sg(
   ex.web_buttons(1 << ARP); ms(40); ex.web_buttons((1 << ARP) | (1 << REC)); ms(40); ex.web_buttons(1 << ARP); ms(40); btn(ARP, 0);
   const armed = ex.web_alter_song(5);
   ms(barMs * 3);
-  tap("B"); ms(barMs * 2);
+  tap("B"); ms(barMs * 1.2);
+  const b0 = ex.web_alter_song(9);
+  ex.web_alter(15, 0, 16 | 9 << 8); ms(barMs * 0.8);           // v1.2.27 (test 7): HITS 9 on circle I while B is written
   tap("A"); ms(barMs * 1);
   btn(ARP, 1); btn(ARP, 0);                                     // ARP tapped: the end at the next bar
   ms(barMs * 1.5);
@@ -81,6 +83,8 @@ check(`USER 1 again: A B and the chain of 3 back (${sg().used}, ${sg().n})`, sg(
   check(`ARP held + REC: armed (${armed}); A B A written by playing (${txt}), the chain on (${ex.web_alter_song(3)}), done (${ex.web_alter_song(5)})`,
         armed === 1 && n === 3 && (L[0] & 3) === 0 && (L[1] & 3) === 1 && (L[2] & 3) === 0 &&
         Math.abs((L[0] >> 2) + 1 - 3) <= 1 && Math.abs((L[1] >> 2) + 1 - 2) <= 1 && ex.web_alter_song(3) === 1 && ex.web_alter_song(5) === 0);
+  check(`writing: HITS changed while B played went into B (${b0 & 255} -> ${ex.web_alter_song(9) & 255})`,
+        (b0 & 255) !== 9 && (ex.web_alter_song(9) & 255) === 9);
 }
 // v1.38: the SONG page (ARP held): A B C tapped add a block; KNOB 3 moves the chosen one; OCT- held + SELECT removes it
 {
@@ -91,11 +95,49 @@ check(`USER 1 again: A B and the chain of 3 back (${sg().used}, ${sg().n})`, sg(
   const n1 = ex.web_alter_song(2), last = ex.web_alter_song(16 + n1 - 1);
   check(`SONG page: B then A tapped, two blocks more (${n0} -> ${n1}), the last A 4 bars (${"ABC"[last & 3]}${(last >> 2) + 1})`,
         n1 === n0 + 2 && (last & 3) === 0 && (last >> 2) + 1 === 4);
-  for (let i = 0; i < 3; i++) { ex.web_enc(5, -1); ms(40); }    // KNOB 3 to the left: the last block (A) one place earlier
-  const moved = ex.web_alter_song(16 + n1 - 2), after = ex.web_alter_song(16 + n1 - 1);
-  check(`KNOB 3: the chosen block moved left (${"ABC"[moved & 3]} before ${"ABC"[after & 3]})`, (moved & 3) === 0 && (after & 3) === 1);
-  ex.web_buttons(1 << OCTDN); ms(40); ex.web_enc(0, 1); ms(40); ex.web_buttons(0); ms(40);   // OCT- held + SELECT: removed
-  check(`OCT- + SELECT: a block removed (${n1} -> ${ex.web_alter_song(2)})`, ex.web_alter_song(2) === n1 - 1);
+  // v1.2.27 (Romain 04/12, test 8): KNOB 3 = the circles that play in the block, KNOB 4 its TRANSPOSE, OCT- + ARP removes it
+  const L = () => ex.web_alter_song(16 + n1 - 1);
+  for (let i = 0; i < 4; i++) { ex.web_enc(5, 1); ms(40); }     // ALL > I+II > I+III > II+III > I
+  for (let i = 0; i < 3; i++) { ex.web_enc(6, 1); ms(40); }     // TRANSPOSE +3
+  check(`KNOB 3: only I plays in the last block (silent ${(L() >> 6) & 7}); KNOB 4: +3 (${(L() >> 9) & 31})`,
+        ((L() >> 6) & 7) === 6 && ((L() >> 9) & 31) === 3 && (L() & 63) === (last & 63));
+  ex.web_buttons(1 << OCTDN); ms(40); ex.web_enc(6, 1); ms(40); ex.web_buttons(0); ms(40);   // OCT- + KNOB 4: to +12
+  check(`OCT- + KNOB 4: TRANSPOSE to the top (+${(L() >> 9) & 31})`, ((L() >> 9) & 31) === 12);
+  ex.web_buttons(1 << OCTDN); ms(40); ex.web_enc(0, 1); ms(40); ex.web_buttons(0); ms(40);   // OCT- + SELECT: nothing now
+  check(`OCT- + SELECT: no longer removes (${ex.web_alter_song(2)})`, ex.web_alter_song(2) === n1);
+  ex.web_buttons(1 << OCTDN); ms(40); ex.web_buttons((1 << OCTDN) | (1 << ARP)); ms(60); ex.web_buttons(1 << OCTDN); ms(40);
+  ex.web_buttons(0); ms(40);
+  check(`OCT- + ARP: the block removed (${n1} -> ${ex.web_alter_song(2)}), the chain not switched (${ex.web_alter_song(3)})`,
+        ex.web_alter_song(2) === n1 - 1);
+}
+// v1.2.27: a block where only I plays, transposed +5: circles II III silent, circle I's notes 5 semitones up; the chain
+// saved and loaded back keeps it, ON at the load (Romain, test 9)
+{
+  const ARP = 8, OCTDN = 12;
+  ex.web_alter(24, 0, 2); ms(200);                              // NEW
+  for (let c = 0; c < 3; c++) ex.web_alter(15, c, 16 | 4 << 8);
+  ms(200);
+  if (!((ex.web_alter_peek(0, 12) >> 24) & 1)) { ex.web_buttons(1 << 10); ms(50); ex.web_buttons(0); }   // PLAY
+  const seen = (t) => { let n = 0; for (let k = 0; k < t; k += 5) { ms(5); n = ex.web_alter_peek(0, 15) || n; } return n; };
+  const base = seen(BAR / 44.1 * 2);
+  ex.web_buttons(1 << ARP); ms(800); ex.web_buttons(0); ms(100);   // the page
+  tap("A");                                                     // A captured, a block of 4 bars
+  for (let i = 0; i < 4; i++) { ex.web_enc(5, 1); ms(40); }     // only I
+  for (let i = 0; i < 5; i++) { ex.web_enc(6, 1); ms(40); }     // +5
+  ex.web_buttons(1 << ARP); ms(60); ex.web_buttons(0); ms(40);  // ARP tapped: the chain on
+  check(`ARP tapped: the chain on (${ex.web_alter_song(3)})`, ex.web_alter_song(3) === 1);
+  ms(BAR / 44.1 * 1.2);                                         // the next bar: the block plays
+  const h0 = [0, 1, 2].map((c) => ex.web_alter_hits(c));
+  const note = seen(BAR / 44.1 * 2);
+  const h1 = [0, 1, 2].map((c) => ex.web_alter_hits(c));
+  check(`the block: I plays (+${h1[0] - h0[0]}), II III silent (+${h1[1] - h0[1]}, +${h1[2] - h0[2]}); note ${base} -> ${note}`,
+        h1[0] > h0[0] && h1[1] === h0[1] && h1[2] === h0[2] && note === base + 5);
+  ex.web_alter(23, 1, 0); ms(300);                              // SAVE into USER 2
+  ex.web_alter(24, 0, 2); ms(300);                              // NEW
+  ex.web_alter(24, 1, 0); ms(300);                              // USER 2
+  const l0 = ex.web_alter_song(16);
+  check(`USER 2 back: the block kept (silent ${(l0 >> 6) & 7}, +${(l0 >> 9) & 31}), the chain ON (${ex.web_alter_song(3)})`,
+        ((l0 >> 6) & 7) === 6 && ((l0 >> 9) & 31) === 5 && ex.web_alter_song(3) === 1);
 }
 console.log(`song: ${fails} FAIL`);
 process.exit(fails ? 1 : 0);

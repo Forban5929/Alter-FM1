@@ -23,8 +23,9 @@
 #define FELUCCA_UAC 1            /* USB audio input: the master output, 16-bit stereo 44.1 kHz (usb.c) */
 #endif
 #ifndef FELUCCA_UAC_CH
-#define FELUCCA_UAC_CH 10        /* ALTER v1.39 (Romain 25/11, "stems", always 10): the USB input carries 10 channels:
-                                  * 1-2 the master, 3-4 5-6 7-8 circles I II III, 9-10 the effects (fx.c ALT_STEMS) */
+#define FELUCCA_UAC_CH 8         /* ALTER v1.39 (Romain 25/11, "stems"): the USB input carries 1-2 the master, 3-4 5-6
+                                  * 7-8 circles I II III (fx.c ALT_STEMS); v1.2.27 (Romain 04/12): 8, was 10 (9-10 the
+                                  * effects): 10 left no room for USB's bit stuffing (alter_bsp/usb.c) */
 #endif
 #ifndef FELUCCA_UAC_RING_ATTR
 #define FELUCCA_UAC_RING_ATTR __attribute__((section(".pool")))   /* (its ring, ~7.7 KB at 10 channels: in the pool) */
@@ -62,7 +63,7 @@
 #define FELUCCA_USB_MANUFACTURER "ALTER"
 #endif
 #ifndef FELUCCA_VERSION
-#define FELUCCA_VERSION "v1.2.26"    /* ALTER's version: BETA of v1.2 = v1.21, v1.22 … v1.29, then v1.2.10 (Romain 25/11; v1.34-v1.40 = v1.21-v1.27): splash, SYSTEM > ABOUT, emulator page, version.txt */
+#define FELUCCA_VERSION "v1.2.27"    /* ALTER's version: BETA of v1.2 = v1.21, v1.22 … v1.29, then v1.2.10 (Romain 25/11; v1.34-v1.40 = v1.21-v1.27): splash, SYSTEM > ABOUT, emulator page, version.txt */
 #endif
 #if FELUCCA_OTA && !FELUCCA_FLASH
 #error "FELUCCA_OTA needs FELUCCA_FLASH"
@@ -106,7 +107,7 @@ static __attribute__((noinline)) int c1_wait(void) { return fm1_cpu1_wait(); }  
 
 /* ------------------------------------------------- MIDI, sequencer --- */
 #define SXQ 256u                 /* USB-MIDI out queue (usb.c, 4 bytes each): the companion page's longer replies whole */
-#include "../bsp/chip/usb.c"
+#include "../alter_bsp/usb.c"   /* (v1.2.27: felucca-bsp's chip/usb.c with two fixes for 8 channels, see its top) */
 #if FELUCCA_UART
 #include "midi_uart.c"
 #endif

@@ -185,6 +185,19 @@ essais FM-1 de ce que la v1.1 n'a eu que dans l'émulateur (mise à jour v1.01�
   MAIS `alt_seq.rng` partait de la même graine (0xA17E5) à chaque allumage → mêmes suites (RANGE, CHANCE, PROB, TURING) à chaque
   session. Fix : alter_ui_input pose `alt_seed_in` (temps en ms de chaque touche/bouton) → alter_tick_ le mélange dans rng. Test
   dans alter_env_test (deux PLAY à des moments différents = deux suites). **Pas essayé sur la FM-1.**
+- **v1.2.27 (Romain 04/12, 1ers retours « Tests v1.2 », essais 2 5 7 8 9 10 11)** : MASTER `ALT_MTRIM` **−6 dB** (2052 ; alter_balance
+  OFFSET −6) + limiteur à attaque immédiate (`lim_env = a` : plus de dépassement dans le soft clip = la « saturation numérique ») ;
+  LEDs A B C = mi-niveau toujours, slot joué clignote plein, demandé plus vite ; **page SONG** : K1 SLOT, K2 BARS, **K3 CERCLES**
+  (ALL, I+II… NONE, `SG_PLAYS` ; bloc dessiné en 3 bandes I II III), **K4 TRANSPOSE** −12..+12, **OCT− + ARP = enlever** (OCT− +
+  SELECT ne fait plus rien), chaîne ON/OFF = ARP tapé seulement ; maillon **16 bits** (`sg_chain`/`asg.chain` : slot | bars<<2 |
+  muets<<6 | transpose<<9, `SG_SET`, `sg_mute`/`sg_tr` appliqués aux événements dans alter_step) ; **record SONG format 2** (b[0] = 2,
+  bits serrés `sg_bw/sg_br`, 45/48 o ; format 1 toujours lu) ; LINK SONG : la page ne voit que slot+bars (muets/transpose gardés à
+  la même place) ; **écriture ARP + REC** : HITS ROT LEN changés pendant qu'un slot joue = gardés dans ce slot (`sg_fill` à chaque
+  barre) ; **scène avec chaîne = chargée ON** (depuis son 1er maillon). **USB : 8 canaux** (1-2 master, 3-8 cercles ; effets dans le
+  master), **copie corrigée de bsp usb.c = `firmware/alter_bsp/usb.c`** (incluse par felucca.c ; loader + tests gardent celle du
+  sous-module) : wChannelConfig 0 (Windows voyait 2 canaux et lisait le flux de travers = son sale) + wMaxPacketSize ×7/6 (bit
+  stuffing, leçon de ChoralRoot docs/USB-AUDIO.md) + bcdDevice +20.00 ; message pour Felucca : `docs/alter/felucca-bsp-uac-note.md`
+  (pas envoyé). Tests : song_test (page, chaîne, sauvegarde), stems_test (8 canaux), emu_test (NEW avant TRIGGER). **Rien essayé sur la FM-1.**
 - **27/11 soir : onglet « Tests v1.2 » refait** pour la BETA v1.2.18 = 28 essais (16-27 = nouveautés v1.2.14-18, 28 = jam) ; Sheet #7 « En cours ».
 - `alt_sys[11]` (ancien THEME SPLIT, retiré v1.13) peut valoir 1 sur la FM-1 de Romain : le remettre à 0 avant de le reprendre.
 
@@ -216,7 +229,7 @@ essais FM-1 de ce que la v1.1 n'a eu que dans l'émulateur (mise à jour v1.01�
    **34** = copie/reprise de plantage, **17** = un réglage de piste (a = cercle | P_id<<8, 255<<8 = RUMBLE), **18** = RUMBLE coupé (les tests comptent les coups à l'audio), **19** = une PLAGE, **21** LEN, **22** CHAOS TOTAL, **23** SAVE scène a, **24** LOAD (b&1 patt, b&2 NEW), **25** save ancien format, **26** PROG, **27** LFO.
    Peek 13 = empreinte tirage/pas d'un cercle, 14 = treg|tfreeze<<16|dé<<17|prog<<24, 15 = note. `alter_save_test.mjs` (sauver/rappeler), `alter_fxcost.mjs` (coût par effet, bruité).
    `web_alter_peek` : 11 CONSOLE, 12 mute/hits/sel/playing/REC, 100+P un param, 400+i un lien MIDI LEARN ; `web_midi(st,d1,d2)` = MIDI USB.
-4. **Version** (Romain 25/11) : `FELUCCA_VERSION` (felucca.c) = « v1.2.26 » ; **les BETA portent le numéro de la version en cours + un chiffre** :
+4. **Version** (Romain 25/11) : `FELUCCA_VERSION` (felucca.c) = « v1.2.27 » ; **les BETA portent le numéro de la version en cours + un chiffre** :
    v1.2 → v1.21, v1.22 … v1.29, puis **v1.2.10, v1.2.11…** ; v1.3 → v1.31… ; à monter à CHAQUE envoi, avant le commit.
    Le journal ci-dessus est déjà renommé (v1.21-v1.27 = anciennement v1.34-v1.40 dans le code et les commits) (les « v1.02-v1.33 » plus bas/dans HISTORIQUE = BETA de la v1.1).
    Release : le site public réécrit FELUCCA_VERSION avec le tag (site_build.sh) → la machine affiche « v1.2 » (v1.1 affichait v1.33). Affichée : démarrage, SYSTEM > ABOUT (en gros + date/heure de build, UTC), page émulateur, /version.txt.
@@ -229,7 +242,7 @@ essais FM-1 de ce que la v1.1 n'a eu que dans l'émulateur (mise à jour v1.01�
 ## Règles techniques (vérifiées)
 - JieLi AC79 pi32v2 : **entiers seulement** (Q15/Q24), pas de float/malloc/math.h ; 44,1 kHz, blocs de 32.
 - Un seul fichier compilé `firmware/src/felucca.c` (inclut tout) ; navigateur : `web/emu/felucca_web.c` + `tests/hostsim.c`.
-- RAM ~16 Ko libres (gros tampons → `__attribute__((section(".pool")))`, ~19 Ko libres ; CI exige 4 Ko RAM / 8 Ko pool). Sous-modules `firmware/engines`, `firmware/bsp` : ne pas modifier leur code (bsp mis à jour vers l'amont 2bd9dbe en v1.39).
+- RAM ~16 Ko libres (gros tampons → `__attribute__((section(".pool")))`, ~19 Ko libres ; CI exige 4 Ko RAM / 8 Ko pool). Sous-modules `firmware/engines`, `firmware/bsp` : ne pas modifier leur code (bsp mis à jour vers l'amont 2bd9dbe en v1.39) ; **exception v1.2.27 : `firmware/alter_bsp/usb.c` = copie corrigée de chip/usb.c (à refaire si on met le bsp à jour)**.
 - Mise à jour USB : identité **`FM-1_956`** (v1.01 ; v0.79-v1.0 : 929, PRIS par Wanderer sur le Hub ; 900 = Felucca) ;
   le loader dit « ota-FM-1_956 » (firmware/loader/loader.c ; la page d'installation ne compare que « FM-1 » ; le kit de
   secours accepte 956, 929 et 900). make_site.py exige FM-1_9xx. Vérifier un numéro : thefirmwarehub.com/submit/ « Is my identity free? ». Garder « FM-1 » dans le nom USB. GPL-3.0 : garder la page ABOUT.

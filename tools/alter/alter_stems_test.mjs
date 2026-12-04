@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// v1.39 (Romain 25/11, "stems", always 10 channels): the USB input's 3..10 = circles I II III in stereo, the effects on
-// 9-10 (fx.c ALT_STEMS; here into a ring of the web build, web_stem_peak). node tools/alter/alter_stems_test.mjs wasm
+// v1.39 (Romain 25/11, "stems"): the USB input's 3..8 = circles I II III in stereo (v1.2.27: 8 channels, the effects
+// no longer on 9-10) (fx.c ALT_STEMS; here into a ring of the web build, web_stem_peak). node tools/alter/alter_stems_test.mjs wasm
 import fs from "node:fs";
 const [wasmPath] = process.argv.slice(2);
 const FS = 44100;
@@ -20,8 +20,8 @@ ex.web_buttons(1 << 10); render(128); ex.web_buttons(0);        // the scene at 
 render(FS * 3);
 {
   const p = [...Array(8)].map((_, c) => ex.web_stem_peak(c, FS * 3 - 4096 > 4095 ? 4095 : FS));
-  check(`TECHNO: the three circles on 3-8 (${p.slice(0, 6).join(" ")}), the effects on 9-10 (${p[6]} ${p[7]})`,
-        [p[0], p[2], p[4]].filter((x) => x > 100).length >= 2 && p[6] > 30 && p[7] > 30);
+  check(`TECHNO: the three circles on 3-8 (${p.slice(0, 6).join(" ")}), nothing more (v1.2.27: 8 channels; ${p[6]} ${p[7]})`,
+        [p[0], p[2], p[4]].filter((x) => x > 100).length >= 2 && p[6] === 0 && p[7] === 0);
 }
 ex.web_buttons(1 << 10); render(128); ex.web_buttons(0);        // (stop)
 ex.web_alter(24, 0, 2); render(FS / 5);                         // NEW

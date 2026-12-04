@@ -386,8 +386,10 @@ static void alt_menu_set(uint32_t q);
 #define SG_DEF_BARS 4u                            /* (a new link: 4 bars; v1.37: the bars themselves) */
 #define SG_HOLD_MS 1000u                          /* (v1.36: a full slot's key held this long, alone: replaced) */
 static struct {
-    uint8_t wr, bn, buf[SG_MAXL];                 /* a slot's key held (+ 1): a chain being written from it */
-    uint8_t chain[SG_MAXL], n;                    /* the chain (the UI's copy) */
+    uint8_t wr, bn;                               /* a slot's key held (+ 1): a chain being written from it */
+    uint16_t buf[SG_MAXL];
+    uint16_t chain[SG_MAXL];                      /* the chain (the UI's copy; v1.2.27: 16 bits, MUTE + TRANSPOSE) */
+    uint8_t n;
     uint8_t q;                                    /* the slot asked for (+ 1), until it plays */
     uint8_t row, top, dirty;                      /* the SONG page: its link, its first row shown */
     uint32_t done, arp_t0;                        /* sg_done_cnt seen; ARP's press (fm1_ms | 1), 0 = up */
@@ -474,7 +476,7 @@ static void alt_sg_on(int on)
         sg_start_cnt++;
     fm1_irq_on();
 }
-static const char *alt_sg_chain_text(const uint8_t *ch, uint32_t n, const char *head)   /* "CHAIN A C B" */
+static const char *alt_sg_chain_text(const uint16_t *ch, uint32_t n, const char *head)   /* "CHAIN A C B" */
 {
     uint32_t i, j = 0;
     while (*head && j < sizeof asg.msg - 1u)
@@ -606,6 +608,7 @@ static void alt_sg_rec_key(void)
         alt_say("CHAIN REC: FROM THE BAR");
     }
 }
+static void alt_sg_remove(void);
 /* ARP: tapped the chain on / off; held 0.5 s the SONG page (pressed: this frame's presses) */
 static void alt_sg_arp(uint32_t pressed, uint32_t hold_ms)
 {
@@ -613,6 +616,11 @@ static void alt_sg_arp(uint32_t pressed, uint32_t hold_ms)
     if ((pressed >> panel.btn[B_ARP]) & 1u) {
         asg.arp_t0 = fm1_ms | 1u;
         asg.arp_held = 0;
+        if (au.mn == QP_SONG && ((ALT_BTNS >> panel.btn[B_OCTDN]) & 1u)) {   /* v1.2.27 (Romain 04/12, test 8): OCT- +
+                                                  * ARP on the SONG page: the block chosen removed (was OCT- + SELECT) */
+            asg.arp_held = 1;                    /* (its release: no chain on / off) */
+            alt_sg_remove();
+        }
     } else if (dn && asg.arp_t0 && !asg.arp_held && (int32_t)(fm1_ms - asg.arp_t0) >= (int32_t)hold_ms) {
         asg.arp_held = 1;
         au.qp = QP_NONE;
@@ -636,56 +644,62 @@ static void alt_sg_arp(uint32_t pressed, uint32_t hold_ms)
         asg.arp_t0 = 0;
     }
 }
-/* the SONG page (v1.38, Romain: "ligne de temps"): SELECT the block, KNOB 1 its slot, KNOB 2 its bars (1..16), KNOB 3
- * moves it, KNOB 4 the chain on / off; A B C tapped: a block more at the end; OCT- held + SELECT: the block removed */
+/* the SONG page (v1.38, Romain: "ligne de temps"): SELECT the block, KNOB 1 its slot, KNOB 2 its bars (1..16); v1.2.27
+ * (Romain 04/12, test 8): KNOB 3 the circles that play in it (ALL, two, one, NONE: alt_sg_mute_of), KNOB 4 its TRANSPOSE
+ * (-12..+12; was the chain on / off: ARP tapped only), OCT- + ARP: the block removed (was OCT- + SELECT; KNOB 3 moved
+ * the block: SELECT does it) */
+static const uint8_t SG_PLAYS[8] = {7, 3, 5, 6, 1, 2, 4, 0};   /* KNOB 3's order: the circles that play (bits I II III) */
+static const char *const SG_PLAYN[8] = {"ALL", "I+II", "I+III", "II+III", "I", "II", "III", "NONE"};
+static uint32_t alt_sg_mute_of(uint32_t l)       /* the place of a link's circles in SG_PLAYS */
+{
+    uint32_t k, play = 7u & ~SG_MUTE(l);
+    for (k = 0; k < 8u; k++)
+        if (SG_PLAYS[k] == play)
+            return k;
+    return 0;
+}
 static void alt_sg_turn(uint32_t i, int32_t s)
 {
-    uint32_t r = asg.row;
-    if (i == 3u) {                               /* KNOB 4: the chain on (right) / off (left) */
-        if (s > 0 && !sg_on && asg.n)
-            alt_sg_on(1);
-        else if (s < 0 && sg_on)
-            alt_sg_on(0);
+    uint32_t r = asg.row, l;
+    int32_t d = s >= PANEL_JUMP ? 99 : s <= -PANEL_JUMP ? -99 : s > 0 ? 1 : -1;   /* (OCT- held: to the end) */
+    if (r >= asg.n || i > 3u)
         return;
-    }
-    if (r >= asg.n)
-        return;
-    if (i == 2u) {                               /* KNOB 3: the block moves one place left / right */
-        uint32_t to = (uint32_t)clamp((int32_t)r + (s > 0 ? 1 : -1), 0, (int32_t)asg.n - 1);
-        uint8_t t = asg.chain[to];
-        if (to == r)
-            return;
-        asg.chain[to] = asg.chain[r];
-        asg.chain[r] = t;
-        asg.row = (uint8_t)to;
-    } else if (i < 2u) {
-        uint32_t sl = asg.chain[r] & 3u, b = (asg.chain[r] >> 2) & 15u;
+    l = asg.chain[r];
+    if (i < 2u) {
+        uint32_t sl = l & 3u, b = (l >> 2) & 15u;
         if (i == 0u)
-            sl = (uint32_t)clamp((int32_t)sl + (s > 0 ? 1 : -1), 0, (int32_t)SG_NSLOT - 1);
+            sl = (uint32_t)clamp((int32_t)sl + d, 0, (int32_t)SG_NSLOT - 1);
         else
-            b = (uint32_t)clamp((int32_t)b + (s > 0 ? 1 : -1), 0, 15);   /* (v1.37: 1..16 bars) */
-        asg.chain[r] = (uint8_t)(sl | b << 2);
+            b = (uint32_t)clamp((int32_t)b + d, 0, 15);   /* (v1.37: 1..16 bars) */
+        asg.chain[r] = (uint16_t)((l & ~63u) | sl | b << 2);
+    } else if (i == 2u) {
+        uint32_t k = (uint32_t)clamp((int32_t)alt_sg_mute_of(l) + d, 0, 7);
+        asg.chain[r] = SG_SET(l, 7u & ~(uint32_t)SG_PLAYS[k], sg_tr_of(l));
     } else
-        return;
+        asg.chain[r] = SG_SET(l, SG_MUTE(l), clamp(sg_tr_of(l) + d, -12, 12));
     asg.dirty = 1;
     alt_sg_push();
 }
-static void alt_sg_select(int32_t s)
+static void alt_sg_remove(void)                  /* the block chosen out of the chain */
 {
-    if ((ALT_BTNS >> panel.btn[B_OCTDN]) & 1u) { /* OCT- held + SELECT: the block removed */
-        uint32_t k;
-        if (!asg.n)
-            return;
-        for (k = asg.row; k + 1u < asg.n; k++)
-            asg.chain[k] = asg.chain[k + 1u];
-        asg.chain[--asg.n] = 0;
-        if (asg.row >= asg.n)
-            asg.row = (uint8_t)(asg.n ? asg.n - 1u : 0u);
-        alt_sg_push();
-        alt_say("BLOCK REMOVED");
+    uint32_t k;
+    if (!asg.n) {
+        alt_say("NO CHAIN");
         return;
     }
-    asg.row = (uint8_t)clamp((int32_t)asg.row + s, 0, asg.n ? (int32_t)asg.n - 1 : 0);
+    for (k = asg.row; k + 1u < asg.n; k++)
+        asg.chain[k] = asg.chain[k + 1u];
+    asg.chain[--asg.n] = 0;
+    if (asg.row >= asg.n)
+        asg.row = (uint8_t)(asg.n ? asg.n - 1u : 0u);
+    asg.dirty = 1;
+    alt_sg_push();
+    alt_say("BLOCK REMOVED");
+}
+static void alt_sg_select(int32_t s)
+{
+    asg.row = (uint8_t)clamp((int32_t)asg.row + (s >= PANEL_JUMP ? 99 : s <= -PANEL_JUMP ? -99 : s), 0,
+                             asg.n ? (int32_t)asg.n - 1 : 0);
 }
 /* the SONG page: A B C tapped, a block of that slot more at the end (4 bars; an empty slot: captured first) */
 static void alt_sg_page_key(uint32_t s)
@@ -2505,6 +2519,14 @@ static void alter_leds(uint8_t *nl, uint8_t *nd, uint8_t *nb, uint8_t *nm)
         led_clear(nd, 14u + k);
         led_clear(nb, 14u + k);
         led_clear(nm, 14u + k);
+        if (a->kind == AK_SONG) {                /* v1.2.27 (Romain 04/12, test 5): A B C at the mid level always, the slot
+                                                  * playing blinks at full (twice a second), the one asked for faster */
+            uint32_t full = (sg_play == a->arg + 1u && sg_slot[a->arg].used && ((fm1_ms >> 7) % 4u) < 2u) ||
+                            (asg.q == a->arg + 1u && ((fm1_ms >> 6) & 1u)) || ((ALT_NOTES >> k) & 1u);
+            led_put(nl, 14u + k, full);
+            led_put(nm, 14u + k, !full);
+            continue;
+        }
         {                                        /* (Romain 05/11) every key with a function at full light; a state on
                                                   * (a mute, the chosen circle, the slot playing, TURING frozen, a slot
                                                   * asked for) beats: a short dip to the mid level each second (the LEDs
@@ -3852,7 +3874,17 @@ static void alt_sg_scene(void)
                 w = X0 + W - x;                  /* (the last one to the end: no rounding gap) */
             if (w < 4)
                 w = 4;
-            cv_rect(x, Y0, w - 2, H, on ? c : alt_fade(c, 55));
+            {                                    /* (v1.2.27, Romain 04/12: three bands, I II III from the top: lit
+                                                  * = that circle plays in the block, dark = silent) */
+                uint32_t m = SG_MUTE(asg.chain[k]), bi;
+                for (bi = 0; bi < AS_NCIRC; bi++) {
+                    int32_t by = Y0 + (int32_t)bi * (H + 1) / 3, bh = (H + 1) / 3 - 1;
+                    if ((m >> bi) & 1u)
+                        cv_rect(x, by, w - 2, bh, alt_fade(c, 20));
+                    else
+                        cv_rect(x, by, w - 2, bh, on ? c : alt_fade(c, 55));
+                }
+            }
             if (sel) {
                 cv_frame(x - 1, Y0 - 2, w, H + 4, ALT_INK);
                 cv_frame(x, Y0 - 1, w - 2, H + 2, ALT_INK);
@@ -3865,7 +3897,8 @@ static void alt_sg_scene(void)
                     while (*q)
                         b[j++] = *q++;
                 b[j] = 0;
-                cv_text_on(x + (w - 2) / 2 - text_w(ALT_FS, b) / 2, Y0 + H / 2 - 5, ALT_FS, b, ALT_BG, on ? c : alt_fade(c, 55));
+                cv_text(x + (w - 2) / 2 - text_w(ALT_FS, b) / 2, Y0 + H / 2 - 5, ALT_FS, b,
+                        SG_MUTE(asg.chain[k]) & 2u ? ALT_INK : ALT_BG);   /* (II silent: the middle band is dark) */
             }
             if (sg_on && k < sg_link)
                 at += nb;
@@ -3903,24 +3936,35 @@ static void alt_sg_scene(void)
                 b[j++] = *w++;
             for (w = nb > 1u ? " BARS" : " BAR"; *w; )
                 b[j++] = *w++;
+            if (sg_tr_of(asg.chain[asg.row])) {  /* (v1.2.27: its TRANSPOSE) */
+                int32_t t = sg_tr_of(asg.chain[asg.row]);
+                for (w = " . "; *w; )
+                    b[j++] = *w++;
+                b[j++] = t > 0 ? '+' : '-';
+                alt_num(b + j, t > 0 ? t : -t, 0);
+                while (b[j])
+                    j++;
+            }
             b[j] = 0;
             cv_text(120 - text_w(ALT_FM, b) / 2, 128, ALT_FM, b, sg_slot[sl].used ? ALT_INK : ALT_GREY);
             if (!sg_slot[sl].used)
                 cv_text(120 - text_w(ALT_FS, "EMPTY SLOT") / 2, 150, ALT_FS, "EMPTY SLOT", ALT_GREY);
         }
-        cv_text(120 - text_w(ALT_FS, "A B C: ADD . OCT- + SELECT: REMOVE") / 2, 172, ALT_FS, "A B C: ADD . OCT- + SELECT: REMOVE",
+        cv_text(120 - text_w(ALT_FS, "A B C: ADD . OCT- + ARP: REMOVE") / 2, 172, ALT_FS, "A B C: ADD . OCT- + ARP: REMOVE",
                 ALT_DIM);
     }
     {                                            /* the four knobs (alt_sg_turn) */
-        static const char *const NAME[4] = {"SLOT", "BARS", "MOVE", "CHAIN"};
+        static const char *const NAME[4] = {"SLOT", "BARS", "CIRCLES", "TRANSP"};
         uint32_t i, cur = asg.row < asg.n ? asg.chain[asg.row] : 0u;
         kv[0][0] = asg.n ? (char)('A' + (cur & 3u)) : '-', kv[0][1] = 0;
         alt_scopy(kv[1], asg.n ? BARN[(cur >> 2) & 15u] : "-", sizeof kv[1]);
-        if (asg.n)
-            alt_num(kv[2], (int32_t)asg.row + 1, 0);
-        else
-            alt_scopy(kv[2], "-", sizeof kv[2]);
-        alt_scopy(kv[3], sg_on ? "ON" : "OFF", sizeof kv[3]);
+        alt_scopy(kv[2], asg.n ? SG_PLAYN[alt_sg_mute_of(cur)] : "-", sizeof kv[2]);
+        if (asg.n && sg_tr_of(cur)) {
+            int32_t t = sg_tr_of(cur);
+            kv[3][0] = t > 0 ? '+' : '-';
+            alt_num(kv[3] + 1, t > 0 ? t : -t, 0);
+        } else
+            alt_scopy(kv[3], asg.n ? "0" : "-", sizeof kv[3]);
         cv_rect(8, 196, 224, 1, alt_gold_line(30));
         alt_diamond(120, 196, 2, 2, ALT_GOLD);
         for (i = 0; i < 4u; i++)

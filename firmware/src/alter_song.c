@@ -21,10 +21,13 @@ typedef struct {
 } sg_slot_t;
 static sg_slot_t sg_slot[SG_NSLOT];
 /* a scene's SONG record (alter_store.c, the end of a scene, a BLOB, the crash copy): [0] 1 = stored, [1] the used slots
- * (bits), [2..28] the slots (HITS ROT LEN a circle), [29] the chain's links, [30..45] the chain, 2 spare */
+ * (bits), [2..28] the slots (HITS ROT LEN a circle), [29] the chain's links, [30..45] the chain, 2 spare.
+ * v1.2.27: [0] 2 = the same packed in bits from [1] (sg_bw / sg_br), each link with its MUTE and TRANSPOSE (45 bytes) */
 #define SG_REC 48u
 /* UI -> here */
-static uint8_t sg_chain[SG_MAXL];                /* a link: its slot (0..2) | its bars - 1 << 2 (v1.37: 1..16; before: 1 2 4 8) */
+static uint16_t sg_chain[SG_MAXL];               /* a link: its slot (0..2) | its bars - 1 << 2 (v1.37: 1..16; before: 1 2 4 8)
+                                                  * | v1.2.27 (Romain 04/12): the circles silent << 6 (bits I II III) | its
+                                                  * TRANSPOSE << 9 (5 bits, signed: -12..+12 semitones); 0 = as before */
 static volatile uint8_t sg_n;                    /* the chain's links */
 static volatile uint8_t sg_on;                   /* the chain plays */
 static volatile uint8_t sg_ask;                  /* a slot asked for (+ 1) .. */
@@ -39,7 +42,13 @@ static volatile uint8_t sg_left;                 /* .. its bars left, this one c
 static volatile uint32_t sg_done_cnt;            /* a slot taken */
 
 static uint32_t sg_bars(uint32_t code) { return (code & 15u) + 1u; }   /* (v1.37: 1..16 bars) */
-#define SG_LINK(slot, bars) ((uint8_t)(((slot) & 3u) | (((uint32_t)(bars) - 1u) & 15u) << 2))
+#define SG_LINK(slot, bars) ((uint16_t)(((slot) & 3u) | (((uint32_t)(bars) - 1u) & 15u) << 2))
+#define SG_MUTE(l) (((uint32_t)(l) >> 6) & 7u)
+static int32_t sg_tr_of(uint32_t l) { int32_t t = (int32_t)((l >> 9) & 31u); return t > 15 ? t - 32 : t; }
+#define SG_SET(l, mute, tr) ((uint16_t)(((l) & 63u) | ((uint32_t)(mute) & 7u) << 6 | ((uint32_t)(tr) & 31u) << 9))
+/* the link playing's MUTE and TRANSPOSE, while the chain plays (alter_play.c alter_step: its events) */
+static volatile uint8_t sg_mute;
+static volatile int8_t sg_tr;
 /* v1.37 (Romain 25/11, "chaîne en jouant"): ARP held + REC records the chain from the next bar: every slot taken becomes
  * a link as long as it played (whole bars, 16 at most a link: a longer one is cut in two), until ARP tapped (or ARP + REC
  * again, or 16 links): then the chain plays from its first link at the next bar */
@@ -92,27 +101,65 @@ static void sg_take(uint32_t s)
 }
 
 /* a scene's SONG record from the slots and the chain, and back (b[0] != 1: stored before v1.36, nothing changed) */
+/* (v1.2.27: the record packed in bits, LSB first, from b[1]) */
+static void sg_bw(uint8_t *b, uint32_t *at, uint32_t v, uint32_t nb)
+{
+    uint32_t i;
+    for (i = 0; i < nb; i++, (*at)++)
+        if ((v >> i) & 1u)
+            b[1u + (*at >> 3)] |= (uint8_t)(1u << (*at & 7u));
+}
+static uint32_t sg_br(const uint8_t *b, uint32_t *at, uint32_t nb)
+{
+    uint32_t i, v = 0;
+    for (i = 0; i < nb; i++, (*at)++)
+        v |= (uint32_t)((b[1u + (*at >> 3)] >> (*at & 7u)) & 1u) << i;
+    return v;
+}
+#define SG_BITS (3u + SG_NSLOT * AS_NCIRC * 13u + 5u + SG_MAXL * 14u)
+_Static_assert(1u + (SG_BITS + 7u) / 8u <= SG_REC, "SONG's record fits its 48 bytes");
+_Static_assert(AS_PLAYLEN == 16, "SONG's record: 5 bits HITS, 4 ROT, 4 LEN - 1");
 static void sg_rec_get(uint8_t *b)
 {
-    uint32_t s, c, i;
+    uint32_t s, c, i, at = 0;
     for (i = 0; i < SG_REC; i++)
         b[i] = 0;
-    b[0] = 1;
-    for (s = 0; s < SG_NSLOT; s++) {
-        b[1] |= (uint8_t)(sg_slot[s].used << s);
+    b[0] = 2;
+    for (s = 0; s < SG_NSLOT; s++)
+        sg_bw(b, &at, sg_slot[s].used, 1u);
+    for (s = 0; s < SG_NSLOT; s++)
         for (c = 0; c < AS_NCIRC; c++) {
-            b[2u + (s * AS_NCIRC + c) * 3u] = sg_slot[s].hits[c];
-            b[3u + (s * AS_NCIRC + c) * 3u] = sg_slot[s].rot[c];
-            b[4u + (s * AS_NCIRC + c) * 3u] = sg_slot[s].len[c];
+            uint32_t len = sg_slot[s].len[c] >= 1u && sg_slot[s].len[c] <= 16u ? sg_slot[s].len[c] : 16u;
+            sg_bw(b, &at, sg_slot[s].hits[c] > len ? len : sg_slot[s].hits[c], 5u);
+            sg_bw(b, &at, sg_slot[s].rot[c] % len, 4u);
+            sg_bw(b, &at, len - 1u, 4u);
         }
-    }
-    b[29] = sg_n;
+    sg_bw(b, &at, sg_n, 5u);
     for (i = 0; i < SG_MAXL; i++)
-        b[30u + i] = sg_chain[i];
+        sg_bw(b, &at, sg_chain[i], 14u);
 }
 static void sg_rec_put_raw(const uint8_t *b)   /* (irq off: alter_store.c sg_rec_put) */
 {
-    uint32_t s, c, i;
+    uint32_t s, c, i, at = 0;
+    if (b[0] == 2u) {                            /* (v1.2.27: packed) */
+        for (s = 0; s < SG_NSLOT; s++)
+            sg_slot[s].used = (uint8_t)sg_br(b, &at, 1u);
+        for (s = 0; s < SG_NSLOT; s++)
+            for (c = 0; c < AS_NCIRC; c++) {
+                uint32_t h = sg_br(b, &at, 5u), r = sg_br(b, &at, 4u), len = sg_br(b, &at, 4u) + 1u;
+                sg_slot[s].len[c] = (uint8_t)len;
+                sg_slot[s].hits[c] = (uint8_t)(h > len ? len : h);
+                sg_slot[s].rot[c] = (uint8_t)(r % len);
+            }
+        i = sg_br(b, &at, 5u);
+        sg_n = (uint8_t)(i > SG_MAXL ? SG_MAXL : i);
+        for (i = 0; i < SG_MAXL; i++) {
+            uint32_t l = sg_br(b, &at, 14u);
+            int32_t t = sg_tr_of(l);
+            sg_chain[i] = SG_SET((l & 3u) % SG_NSLOT | (l & 60u), SG_MUTE(l), t < -12 ? -12 : t > 12 ? 12 : t);
+        }
+        goto done;
+    }
     if (b[0] != 1u)
         return;
     for (s = 0; s < SG_NSLOT; s++) {
@@ -127,8 +174,10 @@ static void sg_rec_put_raw(const uint8_t *b)   /* (irq off: alter_store.c sg_rec
     }
     sg_n = (uint8_t)(b[29] > SG_MAXL ? SG_MAXL : b[29]);
     for (i = 0; i < SG_MAXL; i++)
-        sg_chain[i] = (uint8_t)((b[30u + i] & 3u) % SG_NSLOT | (b[30u + i] & 60u));
-    sg_on = 0;
+        sg_chain[i] = (uint16_t)((b[30u + i] & 3u) % SG_NSLOT | (b[30u + i] & 60u));
+done:
+    sg_on = (uint8_t)(sg_n ? 1u : 0u);           /* (v1.2.27, Romain 04/12 test 9: a scene with a chain loads it ON, */
+    sg_restart = 1;                              /* from its first link at the next bar; before: OFF) */
     sg_play = 0;
     sg_rec = 0;                                  /* (v1.37: a chain being written: stopped, the scene's instead) */
     sg_rec_stop = 0;
@@ -151,6 +200,9 @@ static void sg_bar(void)
         sg_link = (uint8_t)(n ? n - 1u : 0u);
         sg_left = 0;
     }
+    if (sg_rec == 2u && sg_rec_slot && sg_play == sg_rec_slot)   /* v1.2.27 (Romain 04/12, test 7): writing, what was
+                                                  * changed meanwhile (HITS ROT LEN) goes into the slot playing */
+        sg_fill(&sg_slot[sg_rec_slot - 1u], &alt_seq.c[0].next, sizeof alt_seq.c[0]);
     if (sg_on && n) {
         if (sg_left > 1u)
             sg_left--;
@@ -160,6 +212,8 @@ static void sg_bar(void)
             want = (sg_chain[sg_link] & 3u) + 1u;
         }
     }
+    sg_mute = (uint8_t)(sg_on && n ? SG_MUTE(sg_chain[sg_link % n]) : 0u);   /* (v1.2.27) */
+    sg_tr = (int8_t)(sg_on && n ? sg_tr_of(sg_chain[sg_link % n]) : 0);
     if (sg_ask_cnt != sg_ask_seen) {             /* a slot's key (the UI has stopped the chain) */
         sg_ask_seen = sg_ask_cnt;
         want = sg_ask;
@@ -177,6 +231,8 @@ static void sg_bar(void)
                 sg_link = 0;
                 sg_left = (uint8_t)sg_bars(sg_chain[0] >> 2);
                 want = (sg_chain[0] & 3u) + 1u;
+                sg_mute = (uint8_t)SG_MUTE(sg_chain[0]);
+                sg_tr = (int8_t)sg_tr_of(sg_chain[0]);
             }
         }
     }

@@ -939,7 +939,9 @@ static void lk_song(const uint8_t *a, uint32_t na)
             rc = 0;
     } else if (a[0] == 3u) {
         for (k = 0; k < SG_MAXL; k++)
-            asg.chain[k] = k < a[1] ? (uint8_t)((a[2u + k] & 3u) % SG_NSLOT | (a[2u + k] & 60u)) : 0u;
+            asg.chain[k] = k < a[1] ? (uint16_t)((a[2u + k] & 3u) % SG_NSLOT | (a[2u + k] & 60u) |
+                                                 (k < asg.n ? asg.chain[k] & ~63u : 0u)) : 0u;   /* (v1.2.27: the page
+                                                  * knows slot + bars: the link's MUTE and TRANSPOSE kept by place) */
         asg.n = a[1];
         if (asg.row >= asg.n)
             asg.row = 0;
@@ -962,7 +964,7 @@ static void lk_song(const uint8_t *a, uint32_t na)
     lk_b(sg_left);
     lk_b(asg.n);
     for (k = 0; k < asg.n; k++)
-        lk_b(asg.chain[k]);
+        lk_b(asg.chain[k] & 63u);                /* (v1.2.27: slot + bars; 7 bits a byte) */
     lk_send();
 }
 
