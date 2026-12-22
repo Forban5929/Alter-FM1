@@ -14,6 +14,17 @@ Au choix :
 Pour un problème, dis : ce que tu as fait (les touches, dans l'ordre), ce que tu attendais, ce qui s'est passé.
 Une photo de l'écran ou une courte vidéo aide. Pas besoin de tout faire d'un coup.
 
+## ⚠ Avant d'installer S4-Circles (l'autre firmware) : faire un Backup
+
+S4-Circles écrit dans des zones mémoire qu'ALTER utilise aussi (lu dans le code, **pas testé** sur la machine). Peuvent être perdus :
+
+- tes **réglages ALTER** (MIDI LEARN, SYSTEM, calibration des knobs…) ;
+- tes **scènes USER C13 à C16**.
+
+Avant de changer de firmware : page compagnon › **Backup…**. Il contient les scènes A B C, les sons USER, SONG, MIDI LEARN
+et SYSTEM. Il ne contient **pas** : les banques EDIT / LFO / GLO de PERFORM, les cibles MACRO changées à la main, la calibration
+des knobs, les autres réglages du menu. Au retour sur ALTER : **Restore…**.
+
 ## Avant de commencer
 
 - Installer la BETA : https://forban5929.github.io/Alter-FM1/beta/install/
