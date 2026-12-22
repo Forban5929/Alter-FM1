@@ -5,11 +5,10 @@ Les numéros sont les mêmes que dans le tableau. **Aucun essai ci-dessous n'est
 
 ## Comment renvoyer les résultats
 
-Au choix :
+**Note-les directement dans le [tableau](https://claude.ai/artifact/FhZkHbyXGPKKUxAC4wwPVi), onglet « Tests v1.2 ».** Alter les reporte ensuite ici.
 
-1. **Dans le tableau** (le mieux) : onglet « Tests v1.2 », colonne **Résultat** (OK / Problème / Pas fait) et **Ton commentaire**.
-   Pour les essais à refaire (2, 7, 8, 10, 11), remplace l'ancien résultat et mets « v1.2.27 » au début du commentaire.
-2. **Par message** : `12 OK`, `13 problème : …`, `14 pas fait`. Les essais 31 à 34 (nouveaux) peuvent venir de la même façon.
+- Essais à refaire (2, 7, 8, 10, 11) : colonnes **G** (Résultat v1.2.27) et **H** (Commentaire v1.2.27). Tes anciens retours restent en E et F.
+- Tous les autres (12 à 34) : colonnes **E** (Résultat) et **F** (Ton commentaire).
 
 Pour un problème, dis : ce que tu as fait (les touches, dans l'ordre), ce que tu attendais, ce qui s'est passé.
 Une photo de l'écran ou une courte vidéo aide. Pas besoin de tout faire d'un coup.
